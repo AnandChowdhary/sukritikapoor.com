@@ -65,9 +65,26 @@ async function readFeed(fetchImpl, readerIntervalMs) {
     await setTimeout(Math.max(0, readerIntervalMs - (Date.now() - lastRequest)));
     lastRequest = Date.now();
     const response = await fetchResponse(`${READER_URL}${url}`, fetchImpl, { "X-Return-Format": "html" });
-    return parseHTML(await response.text()).document;
+    return { text: await response.text(), document: null };
   };
-  const index = await readPage(FEED_URL);
+  const pageFor = (page) => (page.document ??= parseHTML(page.text).document);
+  const readHtml = async (url) => {
+    const page = await readPage(url);
+    return pageFor(page);
+  };
+  // For the feed, Jina answers with the raw RSS document rather than rendered
+  // HTML, which has no feed links in the DOM. Parse that as a feed when it is
+  // one; otherwise fall back to the rendered index the reader used to return.
+  const feedPage = await readPage(FEED_URL);
+  if (/^\s*<\??(xml|rss)/i.test(feedPage.text)) {
+    try {
+      const raw = await new Parser().parseString(feedPage.text);
+      if (raw.items?.length) return raw;
+    } catch {
+      // Not a complete feed; read the rendered index below instead.
+    }
+  }
+  const index = pageFor(feedPage);
   const containers = [...index.querySelectorAll("body > div")];
   const items = [];
   for (const container of containers) {
@@ -78,7 +95,7 @@ async function readFeed(fetchImpl, readerIntervalMs) {
     if (url.origin !== new URL(FEED_URL).origin || !/^\/p\/[a-z0-9][a-z0-9_-]*\/?$/i.test(url.pathname)) {
       throw new Error(`Unexpected article URL from reader: ${link}`);
     }
-    const article = await readPage(url.href);
+    const article = await readHtml(url.href);
     const body = article.querySelector(".available-content .body.markup");
     const title = article.querySelector('meta[property="og:title"]')?.getAttribute("content");
     const canonical = article.querySelector('link[rel="canonical"]')?.getAttribute("href");

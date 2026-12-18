@@ -252,3 +252,23 @@ test("other feed errors do not silently switch to the public reader", async (t) 
   await assert.rejects(importSubstack({ root, fetchImpl, readerIntervalMs: 0 }), /HTTP 404/);
   assert.equal(calls, 1);
 });
+
+test("the public reader answering the feed with raw RSS is imported as a feed", async (t) => {
+  const root = await temporaryRepo(t);
+  const link = "https://sukritikapoor15.substack.com/p/first-post";
+  const calls = [];
+  const fetchImpl = async (url, options) => {
+    calls.push(url);
+    if (url === FEED_URL) return new Response("Cloudflare challenge", { status: 403 });
+    if (url === imageUrl) return new Response(imageBytes, { headers: { "Content-Type": "image/png" } });
+    assert.equal(url, `${READER_URL}${FEED_URL}`);
+    assert.equal(options.headers["X-Return-Format"], "html");
+    // Jina returns the upstream document unchanged rather than rendered HTML.
+    return new Response(feed([item()]));
+  };
+  assert.deepEqual(await importSubstack({ root, fetchImpl, readerIntervalMs: 0 }), { posts: 1, changedPosts: 1, downloadedImages: 1 });
+  assert.deepEqual(calls, [FEED_URL, `${READER_URL}${FEED_URL}`, imageUrl]);
+  const { data, body } = await imported(root);
+  assert.equal(data.sourceUrl, link);
+  assert.match(body, /A heading/);
+});
